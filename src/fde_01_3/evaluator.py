@@ -1,4 +1,4 @@
-"""Golden-set evaluation runner and token cost / P95 latency helpers."""
+"""Golden-set evaluation runner and estimated token cost / P95 latency helpers."""
 
 from __future__ import annotations
 
@@ -22,7 +22,12 @@ def compute_call_cost_usd(
     output_tokens: int,
     pricing: PricingConfig,
 ) -> float:
-    """Compute request cost in USD from input/output token counts and pricing."""
+    """Compute estimated request cost in USD from configured per-million rates.
+
+    This is an estimate based on configured rates rather than a final provider
+    invoice; actual billing can vary with model pricing, cached tokens, and
+    provider-specific factors.
+    """
     if input_tokens < 0 or output_tokens < 0:
         raise ValueError("Token counts must be non-negative")
     input_cost = (input_tokens / 1_000_000.0) * pricing.input_cost_per_million_usd
@@ -44,7 +49,7 @@ def run_golden_eval(
     runner: CandidateRunner,
     pricing: PricingConfig,
 ) -> EvalReport:
-    """Evaluate a list of golden cases and return aggregated quality and budget metrics."""
+    """Evaluate a list of golden cases and return quality, cost, and latency metrics."""
     if not cases:
         return EvalReport(
             total_cases=0,
@@ -61,8 +66,13 @@ def run_golden_eval(
     evaluations: list[CaseEvaluation] = []
     for case in cases:
         actual_cat, actual_esc, in_tok, out_tok, lat_ms = runner(case)
-        if in_tok < 0 or out_tok < 0 or lat_ms < 0.0:
-            raise ValueError("Runner returned negative token count or latency")
+        if (
+            in_tok < 0
+            or out_tok < 0
+            or not math.isfinite(lat_ms)
+            or lat_ms < 0.0
+        ):
+            raise ValueError("Runner returned invalid token count or latency")
         cost = compute_call_cost_usd(in_tok, out_tok, pricing)
         passed = (
             actual_cat == case.expected_category
